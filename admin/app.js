@@ -22,7 +22,6 @@ function ago(ms) {
   return Math.round(s / 86400) + " d ago";
 }
 async function count(q) { return (await getCountFromServer(q)).data().count; }
-const since = (ms) => Timestamp.fromMillis(Date.now() - ms);
 
 function bars(id, map) {
   const box = $(id); box.innerHTML = "";
@@ -38,36 +37,46 @@ function bars(id, map) {
   });
 }
 
-async function load() {
-  const midnight = new Date(); midnight.setHours(0, 0, 0, 0);
-  const [live, today, week, month, fresh, total] = await Promise.all([
-    count(query(users, where("lastSeen", ">", since(12 * 60e3)))),
-    count(query(users, where("lastSeen", ">", Timestamp.fromDate(midnight)))),
-    count(query(users, where("lastSeen", ">", since(7 * 86400e3)))),
-    count(query(users, where("lastSeen", ">", since(30 * 86400e3)))),
-    count(query(users, where("firstSeen", ">", Timestamp.fromDate(midnight)))),
-    count(users)
-  ]);
-  $("s-live").textContent = live; $("s-today").textContent = today; $("s-week").textContent = week; $("s-month").textContent = month;
-  $("s-new").textContent = fresh; $("s-total").textContent = total;
+let cache = null, plat = "all";
+const isIos = (u) => String(u.os || "").indexOf("iOS") === 0;
+const msOf = (t) => (t && t.toMillis ? t.toMillis() : 0);
 
-  const snap = await getDocs(query(users, orderBy("lastSeen", "desc"), limit(300)));
-  const ver = {}, ctry = {}, os = {}, rows = [];
-  snap.forEach((d) => {
-    const u = d.data();
+function render() {
+  const list = plat === "all" ? cache.docs : cache.docs.filter((u) => (plat === "ios") === isIos(u));
+  const now = Date.now();
+  const mid = new Date(); mid.setHours(0, 0, 0, 0);
+  const n = (fn) => list.filter(fn).length;
+  $("s-live").textContent = n((u) => msOf(u.lastSeen) > now - 12 * 60e3);
+  $("s-today").textContent = n((u) => msOf(u.lastSeen) > mid.getTime());
+  $("s-week").textContent = n((u) => msOf(u.lastSeen) > now - 7 * 86400e3);
+  $("s-month").textContent = n((u) => msOf(u.lastSeen) > now - 30 * 86400e3);
+  $("s-new").textContent = n((u) => msOf(u.firstSeen) > mid.getTime());
+  $("s-total").textContent = plat === "all" ? cache.total : plat === "ios" ? cache.iosTotal : cache.total - cache.iosTotal;
+  const ver = {}, ctry = {}, os = {};
+  list.forEach((u) => {
+    const osName = isIos(u) ? u.os : "Android " + (u.os || "?");
     ver[u.v || "?"] = (ver[u.v || "?"] || 0) + 1;
     ctry[u.country || "?"] = (ctry[u.country || "?"] || 0) + 1;
-    os["Android " + (u.os || "?")] = (os["Android " + (u.os || "?")] || 0) + 1;
-    rows.push(u);
+    os[osName] = (os[osName] || 0) + 1;
   });
   bars("b-ver", ver); bars("b-country", ctry); bars("b-os", os);
   const tb = $("t-users"); tb.innerHTML = "";
-  rows.slice(0, 50).forEach((u) => {
+  list.slice(0, 50).forEach((u) => {
     const tr = document.createElement("tr");
     [u.model || "?", u.os || "?", u.v || "?", u.country || "?", u.opens || 0, u.lastSeen ? ago(u.lastSeen.toMillis()) : "?"]
       .forEach((t) => { const td = document.createElement("td"); td.textContent = t; tr.appendChild(td); });
     tb.appendChild(tr);
   });
+}
+
+async function load() {
+  const [snap, total, iosTotal] = await Promise.all([
+    getDocs(query(users, orderBy("lastSeen", "desc"), limit(1000))),
+    count(users),
+    count(query(users, where("os", ">=", "iOS"), where("os", "<", "iOT")))
+  ]);
+  cache = { docs: snap.docs.map((d) => d.data()), total, iosTotal };
+  render();
 
   const c = await getDoc(cfgRef);
   const d = c.exists() ? c.data() : {};
@@ -96,6 +105,11 @@ $("signin").onclick = async () => {
   catch (e) { $("login-msg").textContent = "Could not sign in: " + (e.code || e.message); }
 };
 $("signout").onclick = () => signOut(auth);
+document.querySelectorAll("#plat button").forEach((b) => (b.onclick = () => {
+  plat = b.dataset.p;
+  document.querySelectorAll("#plat button").forEach((x) => x.classList.toggle("on", x === b));
+  if (cache) render();
+}));
 $("refresh").onclick = () => load().catch((e) => alert("Could not load: " + (e.code || e.message)));
 
 $("m-save").onclick = async () => {
