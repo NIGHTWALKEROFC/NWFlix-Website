@@ -43,3 +43,6 @@ th { color:var(--fog); font-weight:510; }
 .login { max-width:380px; margin:12vh auto; }
 .hidden { display:none !important; }
 .scroll { overflow-x:auto; }
+.seg { display:flex; gap:8px; margin:0 0 16px; }
+.seg button { background:transparent; color:var(--mist); border-color:var(--graphite); padding:9px 18px; }
+.seg button.on { background:var(--lime); color:var(--void); border-color:var(--lime); }
